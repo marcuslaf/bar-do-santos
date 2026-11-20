@@ -22,7 +22,7 @@ export function BottomNav({ role }: { role: MemberRole }) {
       className="fixed inset-x-0 bottom-0 z-30 px-3 pb-[calc(0.375rem_+_env(safe-area-inset-bottom))] md:hidden"
     >
       <div className="mx-auto flex w-full max-w-md items-stretch gap-1 rounded-2xl border border-line bg-surface/95 p-1 shadow-float backdrop-blur-md">
-        {items.map(({ href, label, Icon, active }) => (
+        {items.map(({ href, label, Icon, active, iconOnly }) => (
           <Link
             key={href}
             href={href}
@@ -35,7 +35,9 @@ export function BottomNav({ role }: { role: MemberRole }) {
             ].join(" ")}
           >
             <Icon size={22} />
-            <span className="min-w-0 max-w-full truncate">{label}</span>
+            {!iconOnly && (
+              <span className="min-w-0 max-w-full truncate">{label}</span>
+            )}
           </Link>
         ))}
       </div>

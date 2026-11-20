@@ -212,6 +212,15 @@ export function IconMoon(props: IconProps) {
   );
 }
 
+export function IconPlate(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="5" />
+    </svg>
+  );
+}
+
 export function IconSpinner({ size = 20, ...props }: IconProps) {
   return (
     <svg

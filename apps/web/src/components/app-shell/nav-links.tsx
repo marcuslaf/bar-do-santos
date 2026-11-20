@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 
-import { IconCash, IconNote, IconSearch, IconUsers } from "@/components/ui/icons";
+import { IconCash, IconNote, IconPlate, IconSearch, IconUsers } from "@/components/ui/icons";
 import type { MemberRole } from "@/lib/types";
 
 /** Ícone aceita `size`/`className`; restringe o tipo ao que a nav consome. */
@@ -13,6 +13,8 @@ export interface NavItem {
   label: string;
   Icon: NavIcon;
   active: boolean;
+  /** No celular, renderiza só o ícone (sem label) para economizar espaço. */
+  iconOnly?: boolean;
 }
 
 /**
@@ -46,6 +48,13 @@ export function useNavItems(role: MemberRole): NavItem[] {
   ];
 
   if (role === "owner") {
+    items.push({
+      href: "/tags",
+      label: "Pratos",
+      Icon: IconPlate,
+      active: pathname.startsWith("/tags"),
+      iconOnly: true,
+    });
     items.push({
       href: "/equipe",
       label: "Equipe",
