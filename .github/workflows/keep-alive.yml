@@ -19,9 +19,10 @@ name: Supabase keep-alive
 
 on:
   schedule:
-    # A cada 6 horas. O GitHub pode atrasar o disparo em horário de pico;
-    # a margem de 6h cobre os 7 dias de inatividade com folga.
-    - cron: "23 */6 * * *"
+    # A cada 2 horas = 12 disparos/dia (o GitHub entrega menos que isso em horário
+    # de pico). A sonda faz 2 endpoints por execução (PostgREST + Auth), então a
+    # margem de 7 dias de inatividade fica com folga.
+    - cron: "23 */2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -54,3 +55,22 @@ jobs:
           set -uo pipefail
           chmod +x .github/scripts/keep-alive.sh
           .github/scripts/keep-alive.sh
+
+      - name: Avisar no issue quando falhar
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          number="$(gh issue list --repo "$GITHUB_REPOSITORY" --state all \
+            --search "in:title keep-alive" --json number --jq '.[0].number' 2>/dev/null)"
+          if [ -z "${number:-}" ]; then
+            number="$(gh issue create --repo "$GITHUB_REPOSITORY" \
+              --title "[keep-alive] Batimento do projeto Supabase" \
+              --body "Batimento automático do keep-alive do Supabase." 2>/dev/null | grep -oE '[0-9]+$')"
+          fi
+          [ -n "${number:-}" ] || exit 0
+          gh issue comment "$number" --repo "$GITHUB_REPOSITORY" \
+            --body "keep-alive FALHOU em ${RUN_URL} — sem atividade o projeto pausa em ~7 dias. Verifique os secrets e o status do projeto." >/dev/null 2>&1 || true

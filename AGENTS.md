@@ -63,8 +63,9 @@ supabase/
 - `password_attempts` — contador de falhas de senha atual por usuário (5 em 15 min).
   Sem policy: acesso só pela service role, usado por `changeOwnPassword`.
 - `orders_view` — `orders` + nomes de autor/pagador/cancelador.
-- `keep_alive_probe` — sonda de atividade do plano free (1 linha, sem policy de RLS).
-  Único ponto onde o `anon` recebe `SELECT`; serve ao ping do keep-alive.
+- `keep_alive_probe` — sonda de atividade do plano free (1 linha, sem dado sensível).
+  Único ponto onde o `anon` recebe `SELECT` (com policy restrita ao role `anon`, para a
+  sonda devolver linha); serve ao ping do keep-alive.
 
 ## Regras de negócio
 - Status: `aberto` → `entregue` → `pago`, ou `cancelado`. `pago` e `cancelado` são terminais.

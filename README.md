@@ -240,13 +240,20 @@ O plano free do Supabase **pausa** projetos sem atividade depois de ~7 dias. Qua
 o projeto pausa, o DNS do host `<ref>.supabase.co` deixa de resolver e o app cai.
 
 O workflow [`.github/workflows/keep-alive.yml`](.github/workflows/keep-alive.yml) roda a
-cada 6 horas e faz quatro coisas:
+cada 2 horas e faz cinco coisas:
 
 1. consulta o status do projeto na Management API;
 2. se estiver pausado, **restaura** o projeto (`POST /v1/projects/{ref}/restore`);
 3. espera o projeto voltar a `ACTIVE_HEALTHY`;
-4. roda um `SELECT` trivial no Postgres (via a tabela `keep_alive_probe`), que é o que
-   mantém o projeto acima do limiar de inatividade.
+4. roda um `SELECT` na tabela `keep_alive_probe` (agora devolvendo a linha: a policy de
+   RLS libera a sonda para o `anon`) e chama `GET /auth/v1/health` — atividade real em
+   dois serviços, que é o que mantém o projeto acima do limiar de inatividade;
+5. grava um batimento no issue `[keep-alive]` (no máximo 1x/dia), porque o GitHub
+   desabilita cron em repositório público sem atividade por 60 dias.
+
+> Cada execução custa segundos; 12 disparos/dia são gratuitos em repositório público.
+> Se um run falhar, o workflow comenta no issue `[keep-alive]` com o link do run —
+> falha silenciosa é o que deixa o projeto pausar.
 
 O script que faz isso é [`.github/scripts/keep-alive.sh`](.github/scripts/keep-alive.sh) —
 dá para rodar localmente antes de mexer no workflow:
@@ -281,15 +288,12 @@ O ping precisa responder `200` para a chave `anon`, mas o projeto **não dá nen
 privilégio ao `anon`** (ver `supabase/migrations/20261026120000_init_schema.sql`). Por
 isso existe a tabela `public.keep_alive_probe`:
 
-- `anon` recebe **apenas** `SELECT`;
-- RLS ligado e **sem policy** → o `anon` enxerga zero linhas (`200` com `[]`);
-- a query ainda executa no Postgres — que é o que conta como atividade;
-- a tabela não guarda nada sensível (uma linha, um timestamp).
+- `anon` recebe **apenas** `SELECT`, com **policy restrita ao role `anon`** (a sonda devolve a linha, não `[]`);
+- `authenticated` não tem privilégio nenhum na tabela;
+- a tabela não guarda nada sensível (uma linha com `id = 1` e um timestamp);
+- o `SELECT` devolvendo linha e o ping no `/auth/v1/health` é o que o detector de inatividade do plano free considera atividade.
 
-*The ping must answer `200` for the `anon` key, but this project grants the `anon` role
-no privileges at all. Hence `public.keep_alive_probe`: `anon` gets `SELECT` only, RLS is
-on with **no policy** (so `anon` sees zero rows), the query still runs on Postgres, and
-the table holds nothing sensitive.*
+*The ping must answer `200` for the `anon` key, but this project grants the `anon` role no privileges at all. Hence `public.keep_alive_probe`: `anon` gets `SELECT` only, behind a policy that applies to the `anon` role alone (so the probe returns its single row instead of `[]`), `authenticated` has no privilege at all, and the table holds nothing sensitive.*
 
 ---
 

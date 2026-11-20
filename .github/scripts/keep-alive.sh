@@ -5,7 +5,8 @@
 #   1. consulta o status do projeto na Management API;
 #   2. se estiver pausado, restaura via POST /v1/projects/{ref}/restore;
 #   3. espera o projeto voltar a ACTIVE_HEALTHY;
-#   4. roda um SELECT trivial no PostgREST (atividade real no Postgres);
+#   4. pinga o Postgres (SELECT no PostgREST) e o Auth (GET /auth/v1/health),
+#      atividade real em dois serviços;
 #   5. registra um batimento no GitHub (no máximo 1x/dia) para o repositório
 #      não ficar 60 dias sem atividade — o GitHub desabilita cron em repo
 #      público ocioso e o keep-alive pararia silenciosamente.
@@ -114,6 +115,9 @@ restore_project() {
     return 0
   fi
   error "Restore falhou (HTTP ${code:-sem resposta}). Verifique o token e as permissões."
+  case "$code" in
+    4*) warn "Dica: o plano free permite só 2 projetos ativos por organização. Se já houver 2 ativos, pause outro projeto e rode de novo." ;;
+  esac
   return 1
 }
 
@@ -142,8 +146,9 @@ wait_active() {
 
 # --- ping no Postgres -------------------------------------------------------
 
-# Uma consulta trivial no PostgREST: a RLS devolve lista vazia para o anon,
-# mas o SQL roda no Postgres — é isso que conta como atividade do banco.
+# Uma consulta trivial no PostgREST. A policy `keep_alive_probe_anon_select`
+# libera a linha da sonda para o anon (antes a RLS devolvia lista vazia), e é o
+# SQL rodando no Postgres que conta como atividade do banco.
 # Retorna: 0 = ok, 1 = transitório (tentar de novo), 2 = permanente (outra tabela).
 ping_rest() {
   local table="$1" body code rc
@@ -161,7 +166,11 @@ ping_rest() {
     return 1
   fi
   if [ "$code" = "200" ]; then
-    log "Ping em ${table}: HTTP 200 ($(head -c 120 "$body"))"
+    if [ "$(tr -d '[:space:]' < "$body")" = "[]" ]; then
+      warn "Ping em ${table}: HTTP 200, mas a RLS devolveu zero linhas. Aplique a migration keep_alive_probe_anon_select_policy."
+    else
+      log "Ping em ${table}: HTTP 200 ($(head -c 120 "$body"))"
+    fi
     rm -f "$body"
     return 0
   fi
@@ -191,6 +200,29 @@ ping_with_fallback() {
     sleep "$POLL_INTERVAL"
   done
   error "Não foi possível consultar o banco após ${WAIT_TIMEOUT}s."
+  return 1
+}
+
+# --- ping no Auth -----------------------------------------------------------
+
+# Atividade no serviço de Auth, complementando o ping no Postgres: o detector de
+# inatividade do plano free olha pedidos ao projeto como um todo, não só ao banco.
+ping_auth() {
+  local code rc
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 \
+    "${CURL_RESOLVE_ARGS[@]}" \
+    -H "apikey: ${SUPABASE_ANON_KEY}" \
+    "${SUPABASE_URL}/auth/v1/health" 2>/dev/null)"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    warn "Falha de rede no Auth (curl rc=${rc})."
+    return 1
+  fi
+  if [ "$code" = "200" ]; then
+    log "Ping no Auth: HTTP 200"
+    return 0
+  fi
+  warn "Ping no Auth: HTTP ${code}"
   return 1
 }
 
@@ -273,6 +305,9 @@ fi
 if ! ping_with_fallback; then
   exit 1
 fi
+
+# Best-effort: o Postgres já respondeu, então Auth fora não derruba o run.
+ping_auth || warn "Auth não respondeu ao ping (o Postgres já respondeu; seguindo)."
 
 status="$(get_status)"
 info "Projeto ativo (status ${status})."
