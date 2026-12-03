@@ -5,8 +5,8 @@
 #   1. consulta o status do projeto na Management API;
 #   2. se estiver pausado, restaura via POST /v1/projects/{ref}/restore;
 #   3. espera o projeto voltar a ACTIVE_HEALTHY;
-#   4. pinga o Postgres (SELECT no PostgREST) e o Auth (GET /auth/v1/health),
-#      atividade real em dois serviços;
+#   4. pinga o Postgres (SELECT no PostgREST, PING_ROUNDS vezes) e o Auth
+#      (GET /auth/v1/health), atividade real em dois serviços;
 #   5. registra um batimento no GitHub (no máximo 1x/dia) para o repositório
 #      não ficar 60 dias sem atividade — o GitHub desabilita cron em repo
 #      público ocioso e o keep-alive pararia silenciosamente.
@@ -23,6 +23,10 @@
 #   KEEP_ALIVE_TABLE      tabela usada no ping (padrão: keep_alive_probe)
 #   WAIT_TIMEOUT          segundos esperando o projeto ficar ativo (padrão: 600)
 #   POLL_INTERVAL         segundos entre tentativas (padrão: 20)
+#   PING_ROUNDS           consultas ao Postgres por execução (padrão: 1; o
+#                         workflow usa 3 porque o cron do GitHub entrega menos
+#                         que o agendado)
+#   PING_ROUND_DELAY      segundos entre as rodadas extras (padrão: 2)
 #   HEARTBEAT             "1" grava batimento no GitHub (padrão: 1)
 #   RESOLVE_HOST          "host:porta:ip" para contornar DNS quebrado localmente
 #                         (ex.: RESOLVE_HOST=ref.supabase.co:443:104.18.38.10)
@@ -37,6 +41,8 @@ PROJECT_REF="${SUPABASE_PROJECT_REF:-}"
 KEEP_ALIVE_TABLE="${KEEP_ALIVE_TABLE:-keep_alive_probe}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-600}"
 POLL_INTERVAL="${POLL_INTERVAL:-20}"
+PING_ROUNDS="${PING_ROUNDS:-1}"
+PING_ROUND_DELAY="${PING_ROUND_DELAY:-2}"
 HEARTBEAT="${HEARTBEAT:-1}"
 HEARTBEAT_ISSUE_TITLE="[keep-alive] Batimento do projeto Supabase"
 
@@ -305,6 +311,18 @@ fi
 if ! ping_with_fallback; then
   exit 1
 fi
+
+# Rodadas extras no Postgres. O detector de pausa do Supabase não publica o
+# limiar de "atividade suficiente" e o cron do GitHub entrega 2-3 runs/dia
+# (mesmo agendado a cada hora), então cada run soma mais de uma consulta.
+# Falha numa rodada extra não derruba o run: a primeira consulta já passou.
+round=1
+while [ "$round" -lt "$PING_ROUNDS" ]; do
+  round=$((round + 1))
+  sleep "$PING_ROUND_DELAY"
+  ping_rest "$KEEP_ALIVE_TABLE" >/dev/null 2>&1 || true
+done
+log "Ping no Postgres: ${PING_ROUNDS} rodada(s)."
 
 # Best-effort: o Postgres já respondeu, então Auth fora não derruba o run.
 ping_auth || warn "Auth não respondeu ao ping (o Postgres já respondeu; seguindo)."

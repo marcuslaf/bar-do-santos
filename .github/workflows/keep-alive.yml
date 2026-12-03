@@ -19,10 +19,11 @@ name: Supabase keep-alive
 
 on:
   schedule:
-    # A cada 2 horas = 12 disparos/dia (o GitHub entrega menos que isso em horário
-    # de pico). A sonda faz 2 endpoints por execução (PostgREST + Auth), então a
-    # margem de 7 dias de inatividade fica com folga.
-    - cron: "23 */2 * * *"
+    # A cada hora no papel. Na prática o GitHub entrega ~2-3 runs/dia mesmo com
+    # cron de 2h (o `schedule` é best-effort e derruba execuções sob carga); por
+    # isso cada run faz PING_ROUNDS consultas e o README documenta um monitor
+    # externo, que é a camada que garante a cadência.
+    - cron: "17 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -51,6 +52,9 @@ jobs:
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          # Cada run consulta o Postgres mais de uma vez: o detector de pausa do
+          # Supabase não publica o limiar de "atividade suficiente".
+          PING_ROUNDS: "3"
         run: |
           set -uo pipefail
           chmod +x .github/scripts/keep-alive.sh

@@ -240,20 +240,22 @@ O plano free do Supabase **pausa** projetos sem atividade depois de ~7 dias. Qua
 o projeto pausa, o DNS do host `<ref>.supabase.co` deixa de resolver e o app cai.
 
 O workflow [`.github/workflows/keep-alive.yml`](.github/workflows/keep-alive.yml) roda a
-cada 2 horas e faz cinco coisas:
+cada hora e faz cinco coisas:
 
 1. consulta o status do projeto na Management API;
 2. se estiver pausado, **restaura** o projeto (`POST /v1/projects/{ref}/restore`);
 3. espera o projeto voltar a `ACTIVE_HEALTHY`;
 4. roda um `SELECT` na tabela `keep_alive_probe` (agora devolvendo a linha: a policy de
-   RLS libera a sonda para o `anon`) e chama `GET /auth/v1/health` — atividade real em
-   dois serviços, que é o que mantém o projeto acima do limiar de inatividade;
+   RLS libera a sonda para o `anon`; **3 rodadas por execução**, `PING_ROUNDS`) e chama
+   `GET /auth/v1/health` — atividade real em dois serviços, que é o que mantém o projeto
+   acima do limiar de inatividade;
 5. grava um batimento no issue `[keep-alive]` (no máximo 1x/dia), porque o GitHub
    desabilita cron em repositório público sem atividade por 60 dias.
 
-> Cada execução custa segundos; 12 disparos/dia são gratuitos em repositório público.
-> Se um run falhar, o workflow comenta no issue `[keep-alive]` com o link do run —
-> falha silenciosa é o que deixa o projeto pausar.
+> Cada execução custa segundos; runs em repositório público são gratuitos. O GitHub
+> **não entrega** tudo o que o cron agenda (aqui: ~2–3 runs/dia), por isso o monitor
+> externo abaixo é obrigatório para a cadência. Se um run falhar, o workflow comenta no
+> issue `[keep-alive]` com o link do run — falha silenciosa é o que deixa o projeto pausar.
 
 O script que faz isso é [`.github/scripts/keep-alive.sh`](.github/scripts/keep-alive.sh) —
 dá para rodar localmente antes de mexer no workflow:
@@ -294,6 +296,30 @@ isso existe a tabela `public.keep_alive_probe`:
 - o `SELECT` devolvendo linha e o ping no `/auth/v1/health` é o que o detector de inatividade do plano free considera atividade.
 
 *The ping must answer `200` for the `anon` key, but this project grants the `anon` role no privileges at all. Hence `public.keep_alive_probe`: `anon` gets `SELECT` only, behind a policy that applies to the `anon` role alone (so the probe returns its single row instead of `[]`), `authenticated` has no privilege at all, and the table holds nothing sensitive.*
+
+### Por que o cron do GitHub não basta (monitor externo)
+
+O `schedule` do GitHub Actions é *best-effort*: pode atrasar e até **derrubar**
+execuções. Neste repositório o cron de 2h entregou **2–3 runs/dia** (medido nos logs),
+e o detector de pausa do Supabase **não publica o limiar** de "atividade suficiente" —
+o aviso de 02/12/2026 chegou com o keep-alive verde. Para não depender só do GitHub,
+configure **um monitor externo** apontando para a sonda:
+
+```text
+https://<ref>.supabase.co/rest/v1/keep_alive_probe?select=id&limit=1&apikey=<ANON_KEY>
+```
+
+- **UptimeRobot** (grátis): monitor HTTP(s) a cada 5 min, tipo *keyword*, palavra
+  `"id":1` — 288 consultas reais/dia ao Postgres, independentes do GitHub;
+- alternativa: **cron-job.org** (grátis) chamando a mesma URL.
+
+Depois de receber o aviso de pausa, **abra o projeto no dashboard**
+(`https://supabase.com/dashboard/project/<ref>`): é o caminho que a própria doc do
+Supabase lista para suspender a pausa. O workflow do GitHub fica com o papel que só
+ele faz: **restaurar** o projeto se ele pausar e gravar o batimento no issue.
+
+> A chave anon é pública (vai no bundle do navegador); o monitor externo vê apenas a
+> sonda `keep_alive_probe`, uma linha sem dado sensível.
 
 ---
 
